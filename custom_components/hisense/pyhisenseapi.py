@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from collections import Counter
+from dataclasses import dataclass
 import hashlib
 import json
 import logging
@@ -16,6 +17,8 @@ from .const import (
     GAS_WATER_HEATER_TYPE,
     ROOM_CONTROLLER_MODEL,
     ROOM_CONTROLLER_TYPE,
+    WATER_HEATER_CATEGORY,
+    WATER_HEATER_MODES,
     WATER_HEATER_TYPE,
 )
 from .fridge_const import (
@@ -286,7 +289,7 @@ class HiSenseLogin:
 
             if nickname is not None:
                 devices[device_id]["nickname"] = nickname
-            if device_type == GAS_WATER_HEATER_TYPE:
+            if device_type in (WATER_HEATER_TYPE, GAS_WATER_HEATER_TYPE):
                 devices[device_id]["product_code"] = str(
                     product.get("code") or device.get("productCode") or ""
                 )
@@ -401,6 +404,44 @@ def _as_bool(value):
     if isinstance(value, str):
         return value.lower() in {"1", "true", "on"}
     return bool(value)
+
+
+def _records(items):
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _as_known_bool(value):
+    text = str(value).strip().lower()
+    if text in ("1", "on", "true"):
+        return True
+    if text in ("0", "off", "false"):
+        return False
+    return None
+
+
+@dataclass(frozen=True)
+class _DeviceFunctionAction:
+    command: str
+    attribute: str
+
+    @classmethod
+    def from_function(cls, function):
+        """Resolve the one attribute that can be written independently."""
+        action = function.get("action")
+        if isinstance(action, list):
+            action = next(iter(action), None)
+        if not isinstance(action, dict):
+            return None
+        command = action.get("command")
+        params = _records(action.get("params"))
+        required = [param for param in params if str(param.get("optional")) != "1"]
+        choices = required or params
+        if not isinstance(command, str) or not command or len(choices) != 1:
+            return None
+        attribute = choices[0].get("attribute")
+        return cls(command, attribute) if isinstance(attribute, str) and attribute else None
 
 
 class _HiSenseDevice:
@@ -848,6 +889,44 @@ class _HiSenseDevice:
             _LOGGER.warning("Hisense AIHome status failed: %s", self._response_summary(result))
             return None
         return result
+
+    async def _get_product_functions(self, category, product_code, *, homepage=False):
+        """Read the AIHome function schema for this device and product."""
+        endpoint = "getHomepageConfig" if homepage else "getByProduct"
+        try:
+            result = await self._post(
+                self.session, self.access_token, self.customer_id,
+                f"/4.0/iot/devices/function/{endpoint}",
+                {
+                    "sourceType": self.CONTROL_SOURCE_TYPE,
+                    "products": [{
+                        "deviceId": self.cloud_device_id,
+                        "partnerId": self.partner_id,
+                        "categoryCode": category,
+                        "productCode": product_code,
+                    }],
+                },
+            )
+        except (ClientError, TimeoutError, ValueError):
+            return None
+        payload = result.get("payload") if isinstance(result, dict) else None
+        if not isinstance(payload, dict) or not self._success(result):
+            return None
+        for product in _records(payload.get("products")):
+            if (
+                product.get("productCode") != product_code
+                or product.get("deviceId") not in (None, "", self.cloud_device_id)
+                or product.get("categoryCode") not in (None, "", category)
+            ):
+                continue
+            functions = product.get("functions")
+            if isinstance(functions, list):
+                return {
+                    function["code"]: function
+                    for function in _records(functions)
+                    if isinstance(function.get("code"), str)
+                }
+        return None
 
     async def check_status(self):
         result = await self._get_device_detail()
@@ -1863,6 +1942,72 @@ class HiSenseFridge(_HiSenseDevice):
         return max(lower, min(upper, number))
 
 
+_INSTANT_HEATING_MODE = 1
+_WATER_HEATER_MODE_FUNCTION = "connector.device.function.Modes"
+_WATER_HEATER_MODE_ALIASES = {
+    1: {"即时", "即热", "instant", "instantheat", "instantheating"},
+    2: {"中温", "eco", "energysaving"},
+    3: {"杀菌", "bacteriostat", "sterilize", "sterilization"},
+    4: {"maxwater"},
+}
+
+
+@dataclass(frozen=True)
+class _WaterHeaterModeProfile:
+    action: _DeviceFunctionAction
+    codes: dict[int, str]
+    reported_modes: dict[str, int]
+    state_key: str
+
+    @classmethod
+    def from_function(cls, function):
+        """Match Home Assistant's storage heater modes to the product's enum."""
+        action = _DeviceFunctionAction.from_function(function)
+        if action is None:
+            return None
+        attribute = next(
+            (
+                row for row in _records(function.get("attributes"))
+                if row.get("code") == action.attribute and str(row.get("type")) == "4"
+            ),
+            {},
+        )
+        if not attribute:
+            return None
+        codes = {}
+        reported_modes = {}
+        for option in _records(attribute.get("value")):
+            code = option.get("code")
+            if not isinstance(code, str) or not code:
+                continue
+            names = {
+                str(option.get(field) or "").casefold().replace(" ", "").removesuffix("模式")
+                for field in ("name", "stateName", "commandName", "code")
+            }
+            matched = [
+                mode_id for mode_id, label in WATER_HEATER_MODES.items()
+                if names & (_WATER_HEATER_MODE_ALIASES[mode_id] | {label})
+            ]
+            if len(matched) != 1:
+                continue
+            mode_id = matched[0]
+            codes[mode_id] = code
+            reported_modes[code] = mode_id
+            if option.get("value") is not None:
+                reported_modes[str(option["value"])] = mode_id
+        if not codes:
+            return None
+
+        state_key = next(
+            (
+                row["code"] for row in _records(function.get("states"))
+                if row.get("attribute") == action.attribute and isinstance(row.get("code"), str)
+            ),
+            "workMode",
+        )
+        return cls(action, codes, reported_modes, state_key)
+
+
 class HiSenseWaterHeater(_HiSenseDevice):
     """AIHome storage water heater."""
 
@@ -1870,32 +2015,87 @@ class HiSenseWaterHeater(_HiSenseDevice):
     MAX_TEMPERATURE = 75
     REMOTE_LOGIC_URL = "https://api-wg.hismarttv.com/agw/dsg/outer/uploadRemoteLogicCmd"
 
+    def __init__(self, *args, product_code="", **kwargs):
+        super().__init__(*args, **kwargs)
+        self._product_code = product_code
+        self._mode_profile: _WaterHeaterModeProfile | None = None
+        self._mode_functions_loaded = False
+        self._reported_states: dict = {}
+        self._control_lock = asyncio.Lock()
+
+    async def _get_device_detail(self):
+        result = await super()._get_device_detail()
+        if result is not None:
+            device = (result.get("payload") or {}).get("device") or {}
+            product = device.get("product") or {}
+            product_code = product.get("code") or device.get("productCode")
+            if product_code and str(product_code) != self._product_code:
+                self._product_code = str(product_code)
+                self._mode_profile = None
+                self._mode_functions_loaded = False
+        return result
+
+    async def _load_mode_functions(self):
+        if self._mode_functions_loaded or not self._product_code:
+            return
+        product_code = self._product_code
+        functions = await self._get_product_functions(
+            WATER_HEATER_CATEGORY, product_code, homepage=True,
+        )
+        mode_function = (functions or {}).get(_WATER_HEATER_MODE_FUNCTION)
+        if not mode_function:
+            detailed = await self._get_product_functions(WATER_HEATER_CATEGORY, product_code)
+            mode_function = (detailed or {}).get(_WATER_HEATER_MODE_FUNCTION)
+            if functions is None and detailed is None:
+                return
+        if product_code != self._product_code:
+            return
+        self._mode_functions_loaded = True
+        self._mode_profile = _WaterHeaterModeProfile.from_function(mode_function or {})
+        if self._mode_profile:
+            self.status["work_mode"] = self._reported_mode(self._reported_states)
+
+    def _reported_mode(self, states):
+        if self._mode_profile:
+            value = states.get(self._mode_profile.state_key, states.get("workMode"))
+            return self._mode_profile.reported_modes.get(str(value))
+        return _as_int(states.get("workMode"))
+
     def _update_from_states(self, states: dict) -> set[str]:
         fields = {
-            "powerStatus": ("power_on", _as_bool),
+            "onlineStatus": ("online", _as_known_bool),
+            "powerStatus": ("power_on", _as_known_bool),
             "realWaterTemperature": ("current_temperature", _as_number),
             "setWaterTemperature": ("target_temperature", _as_number),
-            "workMode": ("work_mode", _as_int),
         }
+        self._reported_states = states
         updates = {
             key: convert(states[field])
             for field, (key, convert) in fields.items()
             if field in states
         }
+        state_key = self._mode_profile.state_key if self._mode_profile else "workMode"
+        if "workMode" in states or state_key in states:
+            updates["work_mode"] = self._reported_mode(states)
         self.status.update(updates)
         return set(updates)
 
-    async def turn_on(self):
-        return await self._send_aihome_action(
+    async def _set_power(self, enabled):
+        if not await self._send_aihome_action(
             "connector.device.command.Power",
-            {"onAndOff": {"value": "1"}},
-        )
+            {"onAndOff": {"value": "1" if enabled else "0"}},
+        ):
+            return False
+        self._set_pending_status({"power_on": enabled})
+        return True
+
+    async def turn_on(self):
+        async with self._control_lock:
+            return await self._set_power(True)
 
     async def turn_off(self):
-        return await self._send_aihome_action(
-            "connector.device.command.Power",
-            {"onAndOff": {"value": "0"}},
-        )
+        async with self._control_lock:
+            return await self._set_power(False)
 
     async def set_temperature(self, temperature):
         if not self.MIN_TEMPERATURE <= temperature <= self.MAX_TEMPERATURE:
@@ -1907,10 +2107,48 @@ class HiSenseWaterHeater(_HiSenseDevice):
         return True
 
     async def set_mode(self, mode_id):
-        if not await self._send_remote_logic_command(4, mode_id):
+        if mode_id not in WATER_HEATER_MODES:
             return False
-        self._set_pending_status({"work_mode": mode_id})
-        return True
+        async with self._control_lock:
+            if self.status.get("power_on") is None:
+                await self.check_status()
+            if self.status.get("online") is False:
+                return False
+            await self._load_mode_functions()
+            profile = self._mode_profile
+            product_code = self._product_code
+            if profile and mode_id not in profile.codes:
+                return False
+
+            # Selecting instant heating explicitly starts a heater in standby.
+            waking = mode_id == _INSTANT_HEATING_MODE and self.status.get("power_on") is False
+            if waking:
+                if not await self._set_power(True):
+                    return False
+                if self.status.get("work_mode") != mode_id:
+                    await self.check_status()
+                    if self.status.get("online") is False or self._product_code != product_code:
+                        return False
+            if self.status.get("power_on") is True and self.status.get("work_mode") == mode_id:
+                return True
+
+            if profile:
+                success = await self._send_aihome_action(
+                    profile.action.command,
+                    {profile.action.attribute: {"code": profile.codes[mode_id]}},
+                    source_name=self.POWER_SOURCE_NAME,
+                )
+            else:
+                success = await self._send_remote_logic_command(4, mode_id)
+            if success:
+                self._set_pending_status({"work_mode": mode_id})
+                return True
+            if not waking or await self.check_status() is None:
+                return False
+            return (
+                _as_known_bool(self._reported_states.get("powerStatus")) is True
+                and self._reported_mode(self._reported_states) == mode_id
+            )
 
     async def _send_remote_logic_command(self, command_id, value):
         device_prefix, separator, device_suffix = self.cloud_device_id.rpartition(":")

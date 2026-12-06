@@ -3,8 +3,10 @@ DOMAIN = "hisense"
 ROOM_CONTROLLER_TYPE = "室温线控器"
 ROOM_CONTROLLER_MODEL = "hitachiRoomTemperatureController"
 WATER_HEATER_TYPE = "热水器"
+WATER_HEATER_CATEGORY = "connector.device.type.waterheater"
 GAS_WATER_HEATER_TYPE = "燃气热水器"
-GAS_WATER_HEATER_CATEGORY = "connector.device.type.waterheater.gas"
+GAS_WATER_HEATER_CATEGORY = f"{WATER_HEATER_CATEGORY}.gas"
+WATER_HEATER_MODES = {1: "即时加热", 2: "中温节能", 3: "水质巡航", 4: "大水量"}
 
 # Configuration keys
 CONF_USERNAME = "username"

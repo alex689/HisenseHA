@@ -207,8 +207,8 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
                 GAS_WATER_HEATER_TYPE: HiSenseGasWaterHeater,
             }.get(device_type, HiSenseAC)
             client_options = (
-                {"product_code": device_info.get("product_code", "")}
-                if device_type == GAS_WATER_HEATER_TYPE else {}
+                {"product_code": device_info.get("product_code") or device_code}
+                if device_type in (WATER_HEATER_TYPE, GAS_WATER_HEATER_TYPE) else {}
             )
             client = client_class(
                 wifi_id=wifi_id,

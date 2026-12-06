@@ -7,11 +7,11 @@ from homeassistant.components.water_heater import (
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import DOMAIN, GAS_WATER_HEATER_TYPE, WATER_HEATER_TYPE
+from .const import DOMAIN, GAS_WATER_HEATER_TYPE, WATER_HEATER_MODES, WATER_HEATER_TYPE
 from .entity import HisenseEntity
 from .pyhisenseapi import HiSenseWaterHeater
 
-MODES = {1: "即时加热", 2: "中温节能", 3: "水质巡航", 4: "大水量"}
+MODES = WATER_HEATER_MODES
 MODE_TO_ID = {name: mode_id for mode_id, name in MODES.items()}
 
 
@@ -95,9 +95,14 @@ class HisenseWaterHeaterEntity(_BaseWaterHeaterEntity):
             await self.async_turn_off()
             return
         mode_id = MODE_TO_ID.get(operation_mode)
-        if mode_id is None or not await self.client.set_mode(mode_id):
-            raise HomeAssistantError("Failed to set Hisense water heater mode")
-        self.coordinator.async_update_from_client()
+        if mode_id is None:
+            raise HomeAssistantError(f"Unsupported Hisense water heater mode: {operation_mode}")
+        previous_status = self.client.get_status()
+        success = await self.client.set_mode(mode_id)
+        if success or self.client.get_status() != previous_status:
+            self.coordinator.async_update_from_client()
+        if not success:
+            raise HomeAssistantError(f"Hisense did not accept water heater mode: {operation_mode}")
 
 
 class HisenseGasWaterHeaterEntity(_BaseWaterHeaterEntity):
