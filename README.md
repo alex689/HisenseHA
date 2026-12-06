@@ -48,7 +48,8 @@ Select **China (HisenseHA)** and the home that contains the heater. The integrat
 
 - **Storage water heaters** use the upstream implementation. Upstream tested the ES50-C301i with power control, water temperature, a 30–75 °C setpoint, and four operation modes. [Upstream implementation](https://github.com/manymuch/HisenseHA/pull/40)
   Selecting **即时加热** (Instant heating) in Home Assistant starts a storage heater from standby. The integration uses the product's AIHome mode codes when available.
-  On models that report these features, **Heating tank** selects single- or dual-tank heating, and **Available hot water** shows the percentage reported by the device. Set **Reserved water use time** and **Reserved water temperature** before turning on **Heating reservation**. The reservation has its own temperature setting.
+  On models that report these features, **Heating tank** selects single- or dual-tank heating, and **Available hot water** shows the percentage reported by the device.
+  **DC60-S7** supports a daily reservation on the heater. Set **Reserved water use time** and **Reserved water temperature**, then power on the heater and enable **Heating reservation**. Changes made with the reservation off are saved in Home Assistant and sent together when it is enabled. The reservation uses the same temperature setpoint as the heater.
 - **Gas water heaters** use the product's AIHome function definitions to enable power and temperature controls and set the permitted range and step. The entity shows the current water temperature when the device reports it. Switch the heater on before adjusting the setpoint in Home Assistant.
 
 Gas heater support was checked against the Hisense AIHome Android app (7.0.14.6) and simulated AIHome responses. Live operation on a gas heater still needs verification.
