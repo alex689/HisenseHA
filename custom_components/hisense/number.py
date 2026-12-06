@@ -1,4 +1,4 @@
-from homeassistant.components.number import NumberEntity, NumberEntityDescription, NumberMode
+from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberEntityDescription, NumberMode
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
@@ -6,7 +6,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dis
 from homeassistant.helpers.entity import EntityCategory
 
 from .const import DOMAIN, climate_limits_signal
-from .entity import HisenseEntity
+from .entity import HisenseEntity, HisenseWaterHeaterFeatureEntity, async_add_water_heater_feature
 from .fridge_const import (
     FREEZE_SET_TEMP_MAX,
     FREEZE_SET_TEMP_MIN,
@@ -64,6 +64,7 @@ FRIDGE_TEMPERATURE_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
     coordinators = hass.data[DOMAIN][config_entry.entry_id]
+    async_add_water_heater_feature(coordinators, config_entry, async_add_entities, HisenseReservationTemperature)
     ac_coordinators = [
         c for c in coordinators.values() if c.device_type == "空调"
     ]
@@ -82,6 +83,30 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         for coordinator in fridge_coordinators
         for description in FRIDGE_TEMPERATURE_DESCRIPTIONS
     )
+
+
+class HisenseReservationTemperature(HisenseWaterHeaterFeatureEntity, NumberEntity):
+    feature = "reservation_temperature"
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
+    _attr_icon = "mdi:thermometer-water"
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        limits = self.client.heater_profile.controls[self.feature]
+        self._attr_native_min_value = limits.minimum
+        self._attr_native_max_value = limits.maximum
+        self._attr_native_step = limits.step
+        self._attr_native_unit_of_measurement = (
+            UnitOfTemperature.FAHRENHEIT if limits.fahrenheit else UnitOfTemperature.CELSIUS
+        )
+
+    @property
+    def native_value(self):
+        return self.feature_value
+
+    async def async_set_native_value(self, value):
+        await self.async_set_feature(value)
 
 
 class HisenseFridgeTemperatureNumber(HisenseEntity, NumberEntity):

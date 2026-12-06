@@ -6,11 +6,11 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfTemperature, UnitOfTime
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy, UnitOfTemperature, UnitOfTime
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, ROOM_CONTROLLER_TYPE
-from .entity import HisenseEntity
+from .entity import HisenseEntity, HisenseWaterHeaterFeatureEntity, async_add_water_heater_feature
 
 AC_ENERGY_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
@@ -193,6 +193,7 @@ FRIDGE_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
     coordinators = hass.data[DOMAIN][config_entry.entry_id]
+    async_add_water_heater_feature(coordinators, config_entry, async_add_entities, HisenseHotWaterSensor)
     ac_coordinators = [c for c in coordinators.values() if c.device_type == "空调"]
 
     sensors = [
@@ -241,6 +242,17 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         for coordinator in dryer_coordinators
         for description in DRYER_SENSOR_DESCRIPTIONS
     )
+
+
+class HisenseHotWaterSensor(HisenseWaterHeaterFeatureEntity, SensorEntity):
+    feature = "available_hot_water"
+    _attr_icon = "mdi:water-percent"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def native_value(self):
+        return self.feature_value
 
 
 class HisenseRoomTemperatureSensor(HisenseEntity, SensorEntity):

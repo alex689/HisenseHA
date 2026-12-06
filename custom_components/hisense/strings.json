@@ -85,7 +85,15 @@
         "name": "Climate"
       }
     },
+    "time": {
+      "water_heater_reservation_time": {
+        "name": "Reserved water use time"
+      }
+    },
     "switch": {
+      "water_heater_reservation": {
+        "name": "Heating reservation"
+      },
       "screen_panel": {
         "name": "Screen panel"
       },
@@ -120,6 +128,9 @@
       }
     },
     "number": {
+      "water_heater_reservation_temperature": {
+        "name": "Reserved water temperature"
+      },
       "climate_min_temp": {
         "name": "Thermostat min temperature"
       },
@@ -134,6 +145,13 @@
       }
     },
     "select": {
+      "water_heater_heating_tank": {
+        "name": "Heating tank",
+        "state": {
+          "single_tank": "Single tank",
+          "dual_tank": "Dual tank"
+        }
+      },
       "fridge_work_mode_select": {
         "name": "Setting - Work mode",
         "state": {
@@ -157,6 +175,9 @@
       }
     },
     "sensor": {
+      "water_heater_available_hot_water": {
+        "name": "Available hot water"
+      },
       "room_temperature": {
         "name": "Current room temperature"
       },

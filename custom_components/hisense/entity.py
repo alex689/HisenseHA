@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
@@ -116,3 +118,54 @@ class HisenseEntity(CoordinatorEntity[HisenseDataUpdateCoordinator]):
             "model": ROOM_CONTROLLER_MODEL if device_type == ROOM_CONTROLLER_TYPE else device_name,
             "serial_number": self.client.device_id,
         }
+
+
+@callback
+def async_add_water_heater_feature(coordinators, entry, async_add_entities, entity_type):
+    """Register a storage-heater feature when the coordinator discovers it."""
+    def track(coordinator):
+        added = False
+
+        @callback
+        def add_if_supported():
+            nonlocal added
+            if added or not coordinator.client.supports_heater_feature(entity_type.feature):
+                return
+            added = True
+            async_add_entities([entity_type(coordinator)])
+
+        add_if_supported()
+        if not added:
+            entry.async_on_unload(coordinator.async_add_listener(add_if_supported))
+
+    for coordinator in coordinators.values():
+        if coordinator.device_type == WATER_HEATER_TYPE:
+            track(coordinator)
+
+
+class HisenseWaterHeaterFeatureEntity(HisenseEntity):
+    """An optional control or reading from a storage heater's product profile."""
+
+    feature: str
+
+    def __init__(self, coordinator):
+        key = f"water_heater_{self.feature}"
+        super().__init__(coordinator, key, key)
+        self._attr_translation_key = key
+
+    @property
+    def available(self):
+        return (
+            super().available
+            and self.status.get("online") is not False
+            and self.client.supports_heater_feature(self.feature)
+        )
+
+    @property
+    def feature_value(self):
+        return self.status.get(self.feature)
+
+    async def async_set_feature(self, value):
+        if not await self.client.set_heater_feature(self.feature, value):
+            raise HomeAssistantError(f"Hisense did not accept the water heater {self.feature.replace('_', ' ')}")
+        self.coordinator.async_update_from_client()

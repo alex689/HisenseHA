@@ -1,10 +1,10 @@
-"""Refrigerator selects with options derived from reported model capabilities."""
+"""Select entities for the features reported by Hisense devices."""
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
-from .entity import HisenseEntity
+from .entity import HisenseEntity, HisenseWaterHeaterFeatureEntity, async_add_water_heater_feature
 from .fridge_const import VARIATION_TEMP_SPACE_VALUES, WORK_MODE_LABELS
 
 #: 「自定义」= 退出正在运行的预设模式（下发 value="0"），不是只读展示值。
@@ -47,6 +47,20 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         for desc in FRIDGE_SELECT_DESCRIPTIONS
     ]
     async_add_entities(entities)
+    async_add_water_heater_feature(coordinators, config_entry, async_add_entities, HisenseHeatingTankSelect)
+
+
+class HisenseHeatingTankSelect(HisenseWaterHeaterFeatureEntity, SelectEntity):
+    feature = "heating_tank"
+    _attr_icon = "mdi:water-boiler"
+    _attr_options = ["single_tank", "dual_tank"]
+
+    @property
+    def current_option(self):
+        return self.feature_value
+
+    async def async_select_option(self, option):
+        await self.async_set_feature(option)
 
 
 class HisenseFridgeModeSelect(HisenseEntity, SelectEntity):

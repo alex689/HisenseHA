@@ -2,7 +2,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
-from .entity import HisenseEntity
+from .entity import HisenseEntity, HisenseWaterHeaterFeatureEntity, async_add_water_heater_feature
 from .fridge_const import WORK_MODE_STATUS_KEYS
 
 import logging
@@ -16,6 +16,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         from .eu_entities import EuropeanScreen
         async_add_entities([EuropeanScreen(c) for c in coordinators.values()])
         return
+    async_add_water_heater_feature(coordinators, config_entry, async_add_entities, HisenseReservationSwitch)
     ac_coordinators = [
         c for c in coordinators.values() if c.device_type == "空调"
     ]
@@ -42,6 +43,21 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         ):
             _add_fridge_ai_switch(coordinator, async_add_entities, mode, key, config_entry)
 
+
+
+class HisenseReservationSwitch(HisenseWaterHeaterFeatureEntity, SwitchEntity):
+    feature = "reservation"
+    _attr_icon = "mdi:calendar-clock"
+
+    @property
+    def is_on(self):
+        return self.feature_value
+
+    async def async_turn_on(self, **kwargs):
+        await self.async_set_feature(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self.async_set_feature(False)
 
 
 def _add_fridge_degerming_switch(coordinator, async_add_entities):

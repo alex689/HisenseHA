@@ -250,6 +250,7 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
         "binary_sensor",
         "select",
         "water_heater",
+        "time",
     ]
     await hass.config_entries.async_forward_entry_setups(entry, platforms)
     if pending_names:
@@ -270,6 +271,7 @@ async def async_unload_entry(hass: core.HomeAssistant, entry: config_entries.Con
         "binary_sensor",
         "select",
         "water_heater",
+        "time",
     ]
     if entry.data.get("region") == "EU":
         from .eu import PLATFORMS
