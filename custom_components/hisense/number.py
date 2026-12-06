@@ -93,12 +93,12 @@ class HisenseReservationTemperature(HisenseWaterHeaterFeatureEntity, NumberEntit
 
     def __init__(self, coordinator):
         super().__init__(coordinator)
-        limits = self.client.heater_profile.controls[self.feature]
-        self._attr_native_min_value = limits.minimum
-        self._attr_native_max_value = limits.maximum
-        self._attr_native_step = limits.step
+        minimum, maximum, step, fahrenheit = self.client.reservation_temperature_limits
+        self._attr_native_min_value = minimum
+        self._attr_native_max_value = maximum
+        self._attr_native_step = step
         self._attr_native_unit_of_measurement = (
-            UnitOfTemperature.FAHRENHEIT if limits.fahrenheit else UnitOfTemperature.CELSIUS
+            UnitOfTemperature.FAHRENHEIT if fahrenheit else UnitOfTemperature.CELSIUS
         )
 
     @property

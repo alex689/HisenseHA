@@ -12,6 +12,7 @@ import uuid
 from aiohttp import ClientError
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from . import dc60_s7_reservation
 from .const import (
     GAS_WATER_HEATER_CATEGORY,
     GAS_WATER_HEATER_TYPE,
@@ -1983,8 +1984,9 @@ class HiSenseWaterHeater(_HiSenseDevice):
     MIN_TEMPERATURE = 30
     MAX_TEMPERATURE = 75
     REMOTE_LOGIC_URL = "https://api-wg.hismarttv.com/agw/dsg/outer/uploadRemoteLogicCmd"
+    REMOTE_LOGIC_STATUS_URL = "https://api-wg.hismarttv.com/agw/dsg/outer/getDeviceLogicalStatusArray"
 
-    def __init__(self, *args, product_code="", **kwargs):
+    def __init__(self, *args, product_code="", reservation_draft=None, save_reservation_draft=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._product_code = product_code
         self._product_category = WATER_HEATER_CATEGORY
@@ -1995,6 +1997,66 @@ class HiSenseWaterHeater(_HiSenseDevice):
         self._mode_functions_loaded = False
         self._reported_states: dict = {}
         self._control_lock = asyncio.Lock()
+        self._reservation_draft = dc60_s7_reservation.load_draft(reservation_draft)
+        self._save_reservation_draft = save_reservation_draft
+        self._reservation_read_ok = False
+
+    @property
+    def uses_dc60_s7_reservation(self):
+        return str(self._product_code or "").strip().upper() == "DC60-S7"
+
+    @property
+    def reservation_temperature_limits(self):
+        if self.uses_dc60_s7_reservation:
+            return dc60_s7_reservation.MIN_TEMPERATURE, dc60_s7_reservation.MAX_TEMPERATURE, 1, False
+        limits = self.heater_profile.controls["reservation_temperature"]
+        return limits.minimum, limits.maximum, limits.step, limits.fahrenheit
+
+    def get_status(self):
+        status = super().get_status()
+        if self.uses_dc60_s7_reservation:
+            status.update(self._reservation_draft)
+        return status
+
+    async def check_status(self):
+        status = await super().check_status()
+        self._reservation_read_ok = False
+        if status is None or not self.uses_dc60_s7_reservation:
+            return status
+        reservation = await self._read_dc60_s7_reservation()
+        self._reservation_read_ok = dc60_s7_reservation.valid_time(reservation.get("reservation_time"))
+        if reservation.get("reservation") is None and "orderSwitch" in self._reported_states:
+            reservation["reservation"] = _as_known_bool(self._reported_states["orderSwitch"])
+        if reservation.get("reservation_temperature") is None:
+            temperature = status.get("target_temperature")
+            if dc60_s7_reservation.valid_temperature(temperature):
+                reservation["reservation_temperature"] = int(temperature)
+        self.status.update(reservation)
+        self._reconcile_pending_status(reservation.keys())
+        return self.get_status()
+
+    async def _read_dc60_s7_reservation(self):
+        wifi_id, device_id = self._remote_logic_device()
+        if not wifi_id or not device_id:
+            return {}
+        try:
+            async with asyncio.timeout(6):
+                reply = await self._remote_logic_request(self.REMOTE_LOGIC_STATUS_URL, {
+                    "deviceList": [{"wifiId": wifi_id, "deviceId": device_id}],
+                    "homeId": self.home_id,
+                })
+        except TimeoutError:
+            return {}
+        if not reply or str(reply.get("resultCode")) != "0":
+            return {}
+        for record in _records(reply.get("deviceStatusList")):
+            if (
+                record.get("wifiId") in (None, "", wifi_id)
+                and record.get("deviceId") in (None, "", device_id, self.cloud_device_id)
+                and isinstance(raw := record.get("deviceStatus"), str)
+            ):
+                return dc60_s7_reservation.read_reservation(raw)
+        return {}
 
     async def _get_device_detail(self):
         result = await super()._get_device_detail()
@@ -2007,7 +2069,7 @@ class HiSenseWaterHeater(_HiSenseDevice):
         if not isinstance(category, str) or not category.startswith(WATER_HEATER_CATEGORY):
             category = self._product_category
         if (product_code, category) != (self._product_code, self._product_category):
-            for key in (*self.heater_profile.controls, "available_hot_water"):
+            for key in (*self.heater_profile.controls, *dc60_s7_reservation.FEATURES, "available_hot_water"):
                 self.status.pop(key, None)
                 self._pending_status.pop(key, None)
             self._product_code = product_code
@@ -2083,7 +2145,10 @@ class HiSenseWaterHeater(_HiSenseDevice):
         state_key = self._mode_profile.state_key if self._mode_profile else "workMode"
         if "workMode" in states or state_key in states:
             updates["work_mode"] = self._reported_mode(states)
-        updates.update({key: control.read(states) for key, control in self.heater_profile.controls.items()})
+        updates.update({
+            key: control.read(states) for key, control in self.heater_profile.controls.items()
+            if not self.uses_dc60_s7_reservation or key not in dc60_s7_reservation.FEATURES
+        })
         water_percent = self.heater_profile.water_percent(states)
         if water_percent is not None or self.supports_heater_feature("available_hot_water"):
             updates["available_hot_water"] = water_percent
@@ -2091,12 +2156,16 @@ class HiSenseWaterHeater(_HiSenseDevice):
         return set(updates)
 
     def supports_heater_feature(self, feature):
+        if self.uses_dc60_s7_reservation and feature in dc60_s7_reservation.FEATURES:
+            return True
         if feature == "available_hot_water":
             return bool(self.heater_profile.water_percent_keys) or feature in self.status
         return feature in self.heater_profile.controls
 
     async def set_heater_feature(self, feature, value):
         async with self._control_lock:
+            if self.uses_dc60_s7_reservation and feature in dc60_s7_reservation.FEATURES:
+                return await self._set_dc60_s7_reservation(feature, value)
             if feature in self.heater_profile.shared_controls and await self.check_status() is None:
                 return False
             action = self.heater_profile.command_for(feature, value, self.status)
@@ -2107,6 +2176,67 @@ class HiSenseWaterHeater(_HiSenseDevice):
                 return False
             self._set_pending_status({feature: value})
             return True
+
+    def _update_reservation_draft(self, draft):
+        if draft == self._reservation_draft:
+            return
+        self._reservation_draft = draft
+        if self._save_reservation_draft:
+            self._save_reservation_draft(self.device_id, {
+                key: value.isoformat(timespec="minutes") if key == "reservation_time" else value
+                for key, value in draft.items()
+            })
+
+    async def _set_dc60_s7_reservation(self, feature, value):
+        if feature == "reservation" and type(value) is not bool:
+            return False
+        if feature == "reservation_time" and not dc60_s7_reservation.valid_time(value):
+            return False
+        if feature == "reservation_temperature":
+            if not dc60_s7_reservation.valid_temperature(value):
+                return False
+            value = int(value)
+
+        if feature != "reservation" and (
+            self.status.get("power_on") is not True or self.status.get("reservation") is not True
+        ):
+            self._update_reservation_draft({**self._reservation_draft, feature: value})
+            return True
+
+        if await self.check_status() is None or self.status.get("online") is False:
+            return False
+        if feature != "reservation" and (
+            self.status.get("power_on") is not True or self.status.get("reservation") is not True
+        ):
+            self._update_reservation_draft({**self._reservation_draft, feature: value})
+            return True
+        if feature == "reservation" and value is False and self.status.get("reservation") is False:
+            return True
+        if self.status.get("power_on") is not True:
+            return False
+
+        enabled = value if feature == "reservation" else True
+        settings = self.status.copy() if self._reservation_read_ok else {}
+        if enabled:
+            settings.update(self._reservation_draft)
+        settings[feature] = value
+        deadline = settings.get("reservation_time")
+        if not dc60_s7_reservation.valid_time(deadline):
+            return False
+        temperature = value if feature == "reservation_temperature" else self._reservation_draft.get("reservation_temperature")
+        if not enabled or temperature == self.status.get("reservation_temperature"):
+            temperature = None
+        commands = dc60_s7_reservation.reservation_commands(enabled, deadline, temperature)
+        if not await self._send_remote_logic_commands(commands):
+            return False
+
+        updates = {"reservation": enabled, "reservation_time": deadline}
+        if temperature is not None:
+            updates.update(reservation_temperature=temperature, target_temperature=temperature)
+        self._set_pending_status(updates)
+        if enabled:
+            self._update_reservation_draft({})
+        return True
 
     async def _set_power(self, enabled):
         if not await self._send_aihome_action(
@@ -2129,10 +2259,14 @@ class HiSenseWaterHeater(_HiSenseDevice):
         if not self.MIN_TEMPERATURE <= temperature <= self.MAX_TEMPERATURE:
             return False
         temperature = round(temperature)
-        if not await self._send_remote_logic_command(5, temperature):
-            return False
-        self._set_pending_status({"target_temperature": temperature})
-        return True
+        async with self._control_lock:
+            if not await self._send_remote_logic_command(5, temperature):
+                return False
+            updates = {"target_temperature": temperature}
+            if self.uses_dc60_s7_reservation:
+                updates["reservation_temperature"] = temperature
+            self._set_pending_status(updates)
+            return True
 
     async def set_mode(self, mode_id):
         if mode_id not in WATER_HEATER_MODES:
@@ -2179,10 +2313,29 @@ class HiSenseWaterHeater(_HiSenseDevice):
             )
 
     async def _send_remote_logic_command(self, command_id, value):
+        return await self._send_remote_logic_commands([(command_id, value)])
+
+    def _remote_logic_device(self):
         device_prefix, separator, device_suffix = self.cloud_device_id.rpartition(":")
-        wifi_id = self.wifi_id or device_prefix
-        if not wifi_id or not await self.refresh():
+        return self.wifi_id or device_prefix, device_suffix if separator else self.cloud_device_id
+
+    async def _send_remote_logic_commands(self, commands):
+        wifi_id, device_id = self._remote_logic_device()
+        if not wifi_id:
             return False
+        reply = await self._remote_logic_request(self.REMOTE_LOGIC_URL, {
+            "cmdList": [
+                {"cmdOrder": index, "cmdId": command, "cmdParm": value}
+                for index, (command, value) in enumerate(commands, start=1)
+            ],
+            "wifiId": wifi_id, "deviceId": device_id,
+            "homeId": self.home_id, "cmdVersion": 1, "extendParm": "",
+        })
+        return bool(reply and str(reply.get("resultCode")) == "0")
+
+    async def _remote_logic_request(self, url, payload):
+        if not await self.refresh():
+            return None
         params = {
             "format": "1", "nouncestr": uuid.uuid4().hex,
             "timeStamp": int(time.time()), "timezone": "28800",
@@ -2190,14 +2343,8 @@ class HiSenseWaterHeater(_HiSenseDevice):
             "sourceType": "1", "appType": "0",
             "languageId": "0", "signVersion": "0",
         }
-        payload = {
-            "cmdList": [{"cmdOrder": 1, "cmdId": command_id, "cmdParm": value}],
-            "wifiId": wifi_id,
-            "deviceId": device_suffix if separator else self.cloud_device_id,
-            "homeId": self.home_id, "cmdVersion": 1,
-            "extendParm": "", "accessToken": self.access_token,
-            "customerId": self.customer_id,
-        }
+        if url == self.REMOTE_LOGIC_URL:
+            payload = {**payload, "accessToken": self.access_token, "customerId": self.customer_id}
         headers = {
             "Content-Type": "application/json;charset=UTF-8",
             "User-Agent": "okhttp/3.12.13-1.1",
@@ -2205,13 +2352,13 @@ class HiSenseWaterHeater(_HiSenseDevice):
         }
         try:
             async with self.session.post(
-                self.REMOTE_LOGIC_URL, params=params, headers=headers,
+                url, params=params, headers=headers,
                 data=json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
             ) as response:
                 if response.status != 200:
-                    return False
+                    return None
                 result = await response.json()
         except (ClientError, TimeoutError, ValueError):
-            return False
+            return None
         reply = result.get("response") if isinstance(result, dict) else None
-        return isinstance(reply, dict) and str(reply.get("resultCode")) == "0"
+        return reply if isinstance(reply, dict) else None

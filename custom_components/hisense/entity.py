@@ -167,5 +167,15 @@ class HisenseWaterHeaterFeatureEntity(HisenseEntity):
 
     async def async_set_feature(self, value):
         if not await self.client.set_heater_feature(self.feature, value):
+            if self.feature == "reservation" and self.client.uses_dc60_s7_reservation:
+                status = self.client.get_status()
+                if status.get("power_on") is not True:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="reservation_requires_power",
+                    )
+                if status.get("reservation_time") is None:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="reservation_requires_time",
+                    )
             raise HomeAssistantError(f"Hisense did not accept the water heater {self.feature.replace('_', ' ')}")
         self.coordinator.async_update_from_client()

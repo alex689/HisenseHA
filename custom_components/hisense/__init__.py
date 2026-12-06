@@ -110,6 +110,19 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
         ]
         hass.config_entries.async_update_entry(entry, data={**entry.data, "devices": devices})
 
+    def save_reservation_draft(device_id, draft):
+        devices = []
+        for device in entry.data["devices"]:
+            if device["device_id"] == device_id:
+                device = {**device}
+                if draft:
+                    device["reservation_draft"] = draft
+                else:
+                    device.pop("reservation_draft", None)
+            devices.append(device)
+        if devices != entry.data["devices"]:
+            hass.config_entries.async_update_entry(entry, data={**entry.data, "devices": devices})
+
     username = entry.data.get(CONF_USERNAME, "")
     password = entry.data.get(CONF_PASSWORD, "")
     if not username or not password:
@@ -210,6 +223,11 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
                 {"product_code": device_info.get("product_code") or device_code}
                 if device_type in (WATER_HEATER_TYPE, GAS_WATER_HEATER_TYPE) else {}
             )
+            if device_type == WATER_HEATER_TYPE:
+                client_options.update(
+                    reservation_draft=device_info.get("reservation_draft"),
+                    save_reservation_draft=save_reservation_draft,
+                )
             client = client_class(
                 wifi_id=wifi_id,
                 device_id=device_id,
