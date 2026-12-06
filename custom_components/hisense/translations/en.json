@@ -74,6 +74,9 @@
     },
     "hisense_water_heater": {
       "name": "Hisense Water Heater"
+    },
+    "hisense_gas_water_heater": {
+      "name": "Hisense Gas Water Heater"
     }
   },
   "entity": {

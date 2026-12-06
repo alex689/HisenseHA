@@ -74,6 +74,9 @@
     },
     "hisense_water_heater": {
       "name": "海信热水器"
+    },
+    "hisense_gas_water_heater": {
+      "name": "海信燃气热水器"
     }
   },
   "entity": {
