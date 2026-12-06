@@ -7,14 +7,22 @@ from typing import Any
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
-from .const import DOMAIN, ROOM_CONTROLLER_MODEL, ROOM_CONTROLLER_TYPE
+from .const import (
+    DOMAIN,
+    GAS_WATER_HEATER_TYPE,
+    ROOM_CONTROLLER_MODEL,
+    ROOM_CONTROLLER_TYPE,
+    WATER_HEATER_TYPE,
+)
 from .coordinator import HisenseDataUpdateCoordinator
+from .gas_water_heater import HiSenseGasWaterHeater
 from .pyhisenseapi import (
     HiSenseAC,
     HiSenseDryer,
     HiSenseFridge,
     HiSenseRoomController,
     HiSenseWasher,
+    HiSenseWaterHeater,
 )
 
 
@@ -51,9 +59,10 @@ class HisenseEntity(CoordinatorEntity[HisenseDataUpdateCoordinator]):
             self._attr_icon = icon
 
     @property
-    def client(
-        self,
-    ) -> HiSenseAC | HiSenseDryer | HiSenseFridge | HiSenseRoomController | HiSenseWasher:
+    def client(self) -> (
+        HiSenseAC | HiSenseDryer | HiSenseFridge | HiSenseGasWaterHeater
+        | HiSenseRoomController | HiSenseWasher | HiSenseWaterHeater
+    ):
         """Return the device API client."""
         return self.coordinator.client
 
@@ -89,7 +98,10 @@ class HisenseEntity(CoordinatorEntity[HisenseDataUpdateCoordinator]):
         elif device_type == "干衣机":
             translation_key = "hisense_dryer"
             name = device_name if device_name else "Hisense Dryer"
-        elif device_type == "热水器":
+        elif device_type == GAS_WATER_HEATER_TYPE:
+            translation_key = "hisense_gas_water_heater"
+            name = device_name or "Hisense Gas Water Heater"
+        elif device_type == WATER_HEATER_TYPE:
             translation_key = "hisense_water_heater"
             name = device_name if device_name else "Hisense Water Heater"
         else:

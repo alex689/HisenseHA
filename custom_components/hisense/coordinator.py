@@ -11,7 +11,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import DOMAIN, GAS_WATER_HEATER_TYPE, WATER_HEATER_TYPE
+from .gas_water_heater import HiSenseGasWaterHeater
 from .pyhisenseapi import (
     HiSenseAC,
     HiSenseDryer,
@@ -46,7 +47,7 @@ class HisenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self,
         hass: HomeAssistant,
         client: (
-            HiSenseAC | HiSenseDryer | HiSenseFridge | HiSenseRoomController
+            HiSenseAC | HiSenseDryer | HiSenseFridge | HiSenseGasWaterHeater | HiSenseRoomController
             | HiSenseWasher | HiSenseWaterHeater
         ),
         device_type: str = "空调",
@@ -62,10 +63,11 @@ class HisenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=f"{DOMAIN}_{client.device_id}",
             update_interval=(
                 timedelta(seconds=_STATE_SCAN_INTERVAL)
-                if device_type in ("冰箱", "热水器")
+                if device_type in ("冰箱", WATER_HEATER_TYPE, GAS_WATER_HEATER_TYPE)
                 else None
             ),
         )

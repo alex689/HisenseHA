@@ -3,7 +3,14 @@ from homeassistant import config_entries
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
-from .const import DOMAIN, CONF_USERNAME, CONF_PASSWORD, ROOM_CONTROLLER_TYPE
+from .const import (
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    DOMAIN,
+    GAS_WATER_HEATER_TYPE,
+    ROOM_CONTROLLER_TYPE,
+    WATER_HEATER_TYPE,
+)
 from .pyhisenseapi import HiSenseLogin
 
 from .eu_flow import EuropeanFlow
@@ -200,6 +207,13 @@ class HisenseConfigFlow(EuropeanFlow, config_entries.ConfigFlow, domain=DOMAIN):
                 "refresh_token": refresh_token,
                 "customer_id": customer_id,
             }
+            discovered = visible[home_id][cloud_device_id]
+            if (
+                device.get("device_type") == WATER_HEATER_TYPE
+                and discovered["device_type"] == GAS_WATER_HEATER_TYPE
+            ):
+                updated["device_type"] = GAS_WATER_HEATER_TYPE
+                updated["product_code"] = discovered["product_code"]
             if cloud_device_id != device["device_id"]:
                 # Keep the stored device_id stable for the HA device and entity registries.
                 updated["cloud_device_id"] = cloud_device_id

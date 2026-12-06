@@ -6,8 +6,16 @@ from homeassistant import config_entries, core
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import CONF_PASSWORD, CONF_USERNAME, DOMAIN, ROOM_CONTROLLER_TYPE
+from .const import (
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    DOMAIN,
+    GAS_WATER_HEATER_TYPE,
+    ROOM_CONTROLLER_TYPE,
+    WATER_HEATER_TYPE,
+)
 from .coordinator import HisenseDataUpdateCoordinator
+from .gas_water_heater import HiSenseGasWaterHeater
 from .pyhisenseapi import (
     HiSenseAC,
     HiSenseDryer,
@@ -16,6 +24,7 @@ from .pyhisenseapi import (
     HiSenseRoomController,
     HiSenseWasher,
     HiSenseWaterHeater,
+    is_gas_water_heater,
 )
 
 
@@ -119,6 +128,10 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
         device_type_name = device_info.get("device_type_name", "")
         device_name = device_info.get("device_name", "")
         device_code = device_info.get("device_code", "")
+        if device_type == WATER_HEATER_TYPE and is_gas_water_heater(
+            device_type_name, device_name, device_code
+        ):
+            device_type = GAS_WATER_HEATER_TYPE
 
         # 组合显示名。device_type_name 在部分机型上会回退成产品型号（与
         # device_name 相同），此时不要重复拼接成 "型号_型号"。
@@ -190,8 +203,13 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
         else:
             client_class = {
                 ROOM_CONTROLLER_TYPE: HiSenseRoomController,
-                "热水器": HiSenseWaterHeater,
+                WATER_HEATER_TYPE: HiSenseWaterHeater,
+                GAS_WATER_HEATER_TYPE: HiSenseGasWaterHeater,
             }.get(device_type, HiSenseAC)
+            client_options = (
+                {"product_code": device_info.get("product_code", "")}
+                if device_type == GAS_WATER_HEATER_TYPE else {}
+            )
             client = client_class(
                 wifi_id=wifi_id,
                 device_id=device_id,
@@ -208,6 +226,7 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
                 password=password,
                 on_token_refresh=save_tokens,
                 token_lock=token_lock,
+                **client_options,
             )
 
         if device_type == ROOM_CONTROLLER_TYPE and home_id and "nickname" not in device_info:

@@ -2,6 +2,9 @@
 DOMAIN = "hisense"
 ROOM_CONTROLLER_TYPE = "室温线控器"
 ROOM_CONTROLLER_MODEL = "hitachiRoomTemperatureController"
+WATER_HEATER_TYPE = "热水器"
+GAS_WATER_HEATER_TYPE = "燃气热水器"
+GAS_WATER_HEATER_CATEGORY = "connector.device.type.waterheater.gas"
 
 # Configuration keys
 CONF_USERNAME = "username"

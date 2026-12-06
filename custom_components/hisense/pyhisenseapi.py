@@ -11,7 +11,13 @@ import uuid
 from aiohttp import ClientError
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from .const import ROOM_CONTROLLER_MODEL, ROOM_CONTROLLER_TYPE
+from .const import (
+    GAS_WATER_HEATER_CATEGORY,
+    GAS_WATER_HEATER_TYPE,
+    ROOM_CONTROLLER_MODEL,
+    ROOM_CONTROLLER_TYPE,
+    WATER_HEATER_TYPE,
+)
 from .fridge_const import (
     DBD_DEGERMING,
     FREEZE_SET_TEMP_MAX,
@@ -250,7 +256,7 @@ class HiSenseLogin:
                 nickname = str(device.get("nickname") or "").strip()
                 device_name = nickname or device_name
             wifi_id = device.get("wifiId")
-            if not wifi_id and device_type == "热水器":
+            if not wifi_id and device_type in (WATER_HEATER_TYPE, GAS_WATER_HEATER_TYPE):
                 wifi_id = device.get("comModuleId")
             label = device_name or device_id
             raw_labels[device_id] = label
@@ -280,6 +286,10 @@ class HiSenseLogin:
 
             if nickname is not None:
                 devices[device_id]["nickname"] = nickname
+            if device_type == GAS_WATER_HEATER_TYPE:
+                devices[device_id]["product_code"] = str(
+                    product.get("code") or device.get("productCode") or ""
+                )
 
         counts = Counter(raw_labels.values())
         for device_id, label in raw_labels.items():
@@ -313,10 +323,22 @@ class HiSenseLogin:
         )
 
 
+def is_gas_water_heater(*names: str | None) -> bool:
+    """Recognize the gas category and names stored by older config entries."""
+    text = "".join(name for name in names if name).lower()
+    text = text.replace("_", "").replace("-", "").replace(" ", "")
+    return any(
+        name in text
+        for name in (GAS_WATER_HEATER_CATEGORY, "gaswaterheater", GAS_WATER_HEATER_TYPE)
+    )
+
+
 def _device_type_from_name(device_type_name) -> str | None:
     if not isinstance(device_type_name, str):
         return None
     text = device_type_name.lower()
+    if is_gas_water_heater(text):
+        return GAS_WATER_HEATER_TYPE
     if "aircondition" in text or "air_condition" in text or "空调" in text:
         return "空调"
     if "refrigerat" in text or "fridge" in text or "冰箱" in text:
@@ -331,12 +353,16 @@ def _device_type_from_name(device_type_name) -> str | None:
         or "water heater" in text
         or "热水器" in text
     ):
-        return "热水器"
+        return WATER_HEATER_TYPE
     return None
 
 
 def _device_type(device: dict) -> str | None:
     product = device.get("product") or {}
+    if GAS_WATER_HEATER_CATEGORY in (
+        device.get("categoryCode"), product.get("categoryCode")
+    ):
+        return GAS_WATER_HEATER_TYPE
     if (
         device.get("categoryCode") == "connector.device.type.watersystem.central"
         and ROOM_CONTROLLER_MODEL in (product.get("code"), device.get("productCode"))
@@ -805,7 +831,8 @@ class _HiSenseDevice:
             }
         )
 
-    async def check_status(self):
+    async def _get_device_detail(self) -> dict | None:
+        """Read the AIHome device details using the account session."""
         if not await self.refresh():
             return None
         try:
@@ -819,6 +846,12 @@ class _HiSenseDevice:
             return None
         if not self._success(result):
             _LOGGER.warning("Hisense AIHome status failed: %s", self._response_summary(result))
+            return None
+        return result
+
+    async def check_status(self):
+        result = await self._get_device_detail()
+        if result is None:
             return None
         payload = result.get("payload") or {}
         device = payload.get("device") or {}
