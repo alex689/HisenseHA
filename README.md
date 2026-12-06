@@ -4,33 +4,31 @@
 
 [简体中文](README_zh-Hans.md)
 
-Home Assistant custom integration for **Hisense** smart devices. It uses cloud APIs and currently supports air conditioners, washing machines, dryers, refrigerators.
+Home Assistant custom integration for **Hisense** smart devices. This fork adds gas water heaters to the existing support for storage water heaters, air conditioners, washing machines, dryers, and refrigerators.
 
 ## Requirements
 
 - **Home Assistant** 2025.6 or newer (for older cores, see [releases](https://github.com/manymuch/HisenseHA/releases)).
 - A **Hisense account** that can sign in to the official mobile app (same username and password).
-- The AC, refrigerator, or supported washer/dryer must already be paired in the app and belong to a **home**.
+- Devices must already be paired in the app and belong to a **home**.
 
 ## Install the integration
 
 ### Option A: HACS
 
-[![Open your Home Assistant instance and add this repository in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=manymuch&repository=HisenseHA&category=integration)
+[![Open your Home Assistant instance and add this repository in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alex689&repository=HisenseHA&category=integration)
 
 Click the button above, or manually:
 
 1. Open **HACS** in Home Assistant.
 2. Go to **Integrations** → menu (⋮) → **Custom repositories**.
-3. Add repository `https://github.com/manymuch/HisenseHA`, category **Integration**.
+3. Add repository `https://github.com/alex689/HisenseHA`, category **Integration**.
 4. On the **Hisense Smart Devices** card, click **Download**.
 5. **Restart** Home Assistant when prompted.
 
 ### Option B: Manual install
 
-1. Download a release archive from [Releases](https://github.com/manymuch/HisenseHA/releases), extract it, and copy the contents into your Home Assistant configuration directory:
-
-   `config/custom_components/hisense/`
+1. Extract the [fork's main branch archive](https://github.com/alex689/HisenseHA/archive/refs/heads/main.zip) and copy its `custom_components/hisense` directory into `config/custom_components/`.
 
 2. **Restart** Home Assistant.
 
@@ -43,6 +41,15 @@ Click the button above, or manually:
 5. Select one or more **devices**, then finish the wizard.
 
 The central-system room temperature controller (`hitachiRoomTemperatureController`) exposes a read-only room temperature sensor and uses its Hisense app nickname when available.
+
+## Water heaters
+
+Select **China (HisenseHA)** and the home that contains the heater. The integration creates a `water_heater` entity.
+
+- **Storage water heaters** use the upstream implementation. Upstream tested the ES50-C301i with power control, water temperature, a 30–75 °C setpoint, and four operation modes. [Upstream implementation](https://github.com/manymuch/HisenseHA/pull/40)
+- **Gas water heaters** use the product's AIHome function definitions to enable power and temperature controls and set the permitted range and step. The entity shows the current water temperature when the device reports it. Switch the heater on before adjusting the setpoint in Home Assistant.
+
+Gas heater support was checked against the Hisense AIHome Android app (7.0.14.6) and simulated AIHome responses. Live operation on a gas heater still needs verification.
 
 ## European HiSmart Life accounts
 
@@ -77,7 +84,7 @@ the appliance. Installing the integration does not send setting commands.
 
 ## Status sync
 
-This integration talks to the **Hisense AIHome cloud**. Device state is read during setup, after entity actions, and when you press **Force refresh**. There is no periodic polling. 
+This integration talks to the **Hisense AIHome cloud**. Device state is read during setup, after entity actions, and when you press **Force refresh**. Refrigerators and water heaters also refresh once per minute.
 
 Each device exposes one **Diagnostic** button, **Force refresh**, which requests the current state once from the Hisense AIHome cloud. Each press causes a real cloud request; do not automate it as frequent polling.
 
