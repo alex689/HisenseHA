@@ -47,6 +47,7 @@ The central-system room temperature controller (`hitachiRoomTemperatureControlle
 Select **China (HisenseHA)** and the home that contains the heater. The integration creates a `water_heater` entity.
 
 - **Storage water heaters** use the upstream implementation. Upstream tested the ES50-C301i with power control, water temperature, a 30–75 °C setpoint, and four operation modes. [Upstream implementation](https://github.com/manymuch/HisenseHA/pull/40)
+  Selecting **即时加热** (Instant heating) in Home Assistant starts a storage heater from standby. The integration uses the product's AIHome mode codes when available.
 - **Gas water heaters** use the product's AIHome function definitions to enable power and temperature controls and set the permitted range and step. The entity shows the current water temperature when the device reports it. Switch the heater on before adjusting the setpoint in Home Assistant.
 
 Gas heater support was checked against the Hisense AIHome Android app (7.0.14.6) and simulated AIHome responses. Live operation on a gas heater still needs verification.
