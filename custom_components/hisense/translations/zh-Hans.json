@@ -79,6 +79,14 @@
       "name": "海信燃气热水器"
     }
   },
+  "exceptions": {
+    "reservation_requires_power": {
+      "message": "请先开启热水器，再操作预约开关。"
+    },
+    "reservation_requires_time": {
+      "message": "请先设置预约用水时间。"
+    }
+  },
   "entity": {
     "climate": {
       "thermostat": {

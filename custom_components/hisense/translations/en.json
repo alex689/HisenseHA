@@ -79,6 +79,14 @@
       "name": "Hisense Gas Water Heater"
     }
   },
+  "exceptions": {
+    "reservation_requires_power": {
+      "message": "Turn on the water heater before changing the reservation switch."
+    },
+    "reservation_requires_time": {
+      "message": "Set the reserved water use time first."
+    }
+  },
   "entity": {
     "climate": {
       "thermostat": {
