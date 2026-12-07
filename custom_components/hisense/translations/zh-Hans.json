@@ -80,6 +80,9 @@
     }
   },
   "exceptions": {
+    "heating_tank_requires_power": {
+      "message": "请先开启热水器，再切换单胆或双胆加热。"
+    },
     "reservation_requires_power": {
       "message": "请先开启热水器，再操作预约开关。"
     },
