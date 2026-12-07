@@ -80,6 +80,9 @@
     }
   },
   "exceptions": {
+    "heating_tank_requires_power": {
+      "message": "Turn on the water heater before switching between single- and dual-tank heating."
+    },
     "reservation_requires_power": {
       "message": "Turn on the water heater before changing the reservation switch."
     },
