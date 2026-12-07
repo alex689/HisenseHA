@@ -1985,12 +1985,17 @@ class HiSenseWaterHeater(_HiSenseDevice):
     MAX_TEMPERATURE = 75
     REMOTE_LOGIC_URL = "https://api-wg.hismarttv.com/agw/dsg/outer/uploadRemoteLogicCmd"
     REMOTE_LOGIC_STATUS_URL = "https://api-wg.hismarttv.com/agw/dsg/outer/getDeviceLogicalStatusArray"
+    _TEMPERATURE_STATE_KEYS = {
+        "realWaterTemperature": "current_temperature",
+        "setWaterTemperature": "target_temperature",
+    }
     _DC60_S7_FEATURES = dc60_s7_reservation.FEATURES | {"heating_tank", "available_hot_water"}
     # The App's function table reports command 20 and a one-based status slot of 20.
     _DC60_S7_TANK_COMMAND = 20
     _DC60_S7_TANK_INDEX = 19
     _DC60_S7_TANK_VALUES = {"single_tank": 1, "dual_tank": 2}
     _DC60_S7_TANK_OPTIONS = {value: option for option, value in _DC60_S7_TANK_VALUES.items()}
+    _DC60_S7_CURRENT_TEMP_INDEX = 24
     _DC60_S7_HOT_WATER_INDEX = 27
 
     def __init__(self, *args, product_code="", reservation_draft=None, save_reservation_draft=None, **kwargs):
@@ -2030,12 +2035,20 @@ class HiSenseWaterHeater(_HiSenseDevice):
         self._reservation_read_ok = False
         if status is None or not self.uses_dc60_s7_controls:
             return status
+        reported = self._reported_states
         logical_status = await self._read_dc60_s7_status()
         self._reservation_read_ok = dc60_s7_reservation.valid_time(logical_status.get("reservation_time"))
-        if logical_status.get("reservation") is None and "orderSwitch" in self._reported_states:
-            logical_status["reservation"] = _as_known_bool(self._reported_states["orderSwitch"])
+        # The App reads the same temperature fields in both tank modes.
+        # Use the general device detail only when a logical reading is missing.
+        for field, key in self._TEMPERATURE_STATE_KEYS.items():
+            if key not in logical_status:
+                temperature = _as_number(reported.get(field))
+                if temperature is not None and math.isfinite(temperature):
+                    logical_status[key] = temperature
+        if logical_status.get("reservation") is None and "orderSwitch" in reported:
+            logical_status["reservation"] = _as_known_bool(reported["orderSwitch"])
         if logical_status.get("reservation_temperature") is None:
-            temperature = status.get("target_temperature")
+            temperature = logical_status.get("target_temperature", status.get("target_temperature"))
             if dc60_s7_reservation.valid_temperature(temperature):
                 logical_status["reservation_temperature"] = int(temperature)
         self.status.update(logical_status)
@@ -2064,6 +2077,12 @@ class HiSenseWaterHeater(_HiSenseDevice):
             ):
                 fields = raw.split(",")
                 status = dc60_s7_reservation.read_reservation(raw)
+                if (setpoint := status.get("reservation_temperature")) is not None:
+                    status["target_temperature"] = setpoint
+                if len(fields) > self._DC60_S7_CURRENT_TEMP_INDEX:
+                    temperature = _as_number(fields[self._DC60_S7_CURRENT_TEMP_INDEX])
+                    if temperature is not None and math.isfinite(temperature):
+                        status["current_temperature"] = temperature
                 if len(fields) > self._DC60_S7_TANK_INDEX:
                     tank = _as_int(fields[self._DC60_S7_TANK_INDEX])
                     status["heating_tank"] = self._DC60_S7_TANK_OPTIONS.get(tank)
@@ -2149,9 +2168,9 @@ class HiSenseWaterHeater(_HiSenseDevice):
         fields = {
             "onlineStatus": ("online", _as_known_bool),
             "powerStatus": ("power_on", _as_known_bool),
-            "realWaterTemperature": ("current_temperature", _as_number),
-            "setWaterTemperature": ("target_temperature", _as_number),
         }
+        if not self.uses_dc60_s7_controls:
+            fields.update({field: (key, _as_number) for field, key in self._TEMPERATURE_STATE_KEYS.items()})
         self._reported_states = states
         updates = {
             key: convert(states[field])
